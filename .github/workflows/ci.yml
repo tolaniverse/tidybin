@@ -1,0 +1,32 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  check:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    env:
+      BEND_NO_TELEMETRY: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Install Bend
+        run: |
+          curl -fsSL https://bend-lang.com/install.sh | sh
+          echo "$HOME/.bend/bin" >> "$GITHUB_PATH"
+      - name: Prove LAWS.bend
+        run: bend PROOF.bend | tee proof.log && grep -q "ALL PROOFS CHECK" proof.log
+      - name: Test (includes conformance to the proven model)
+        run: |
+          go vet ./...
+          go test ./...
+      - name: Build
+        run: go build ./cmd/tidybin

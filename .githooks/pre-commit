@@ -1,0 +1,35 @@
+#!/bin/sh
+# tidybin's commit gate. Installed by `make hooks` (git config core.hooksPath .githooks).
+#
+# A commit goes through only when:
+#   1. bend proves every law in LAWS.bend   (bend PROOF.bend -> ALL PROOFS CHECK)
+#   2. the Go planner and spinner conform to the proven Bend model on their
+#      whole input domain, and every other test passes        (go test ./...)
+#   3. a change to LAWS.bend was reviewed by a human           (TIDYBIN_LAWS_OK=1)
+set -eu
+cd "$(git rev-parse --show-toplevel)"
+
+export BEND_NO_TELEMETRY=1
+BEND=$(command -v bend || echo "$HOME/.bend/bin/bend")
+if [ ! -x "$BEND" ]; then
+  echo "pre-commit: bend is required to verify tidybin." >&2
+  echo "  curl -fsSL https://bend-lang.com/install.sh | sh" >&2
+  exit 1
+fi
+
+if git diff --cached --name-only | grep -qx 'LAWS.bend' && [ "${TIDYBIN_LAWS_OK:-}" != 1 ]; then
+  echo "pre-commit: LAWS.bend changed. Laws are human-owned: review the diff, then" >&2
+  echo "  TIDYBIN_LAWS_OK=1 git commit ..." >&2
+  exit 1
+fi
+
+echo "pre-commit: bend PROOF.bend"
+out=$("$BEND" PROOF.bend 2>&1) || { echo "$out" >&2; echo "pre-commit: proofs fail; commit blocked." >&2; exit 1; }
+echo "$out" | grep -q "ALL PROOFS CHECK" || { echo "$out" >&2; echo "pre-commit: proofs did not check; commit blocked." >&2; exit 1; }
+
+echo "pre-commit: go vet + go test (includes conformance to the Bend model)"
+go vet ./...
+go test ./... >/tmp/tidybin-precommit.$$ 2>&1 || { cat /tmp/tidybin-precommit.$$ >&2; rm -f /tmp/tidybin-precommit.$$; echo "pre-commit: tests fail; commit blocked." >&2; exit 1; }
+rm -f /tmp/tidybin-precommit.$$
+
+echo "pre-commit: all laws proven, Go conforms to the proven model"
